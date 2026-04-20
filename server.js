@@ -1,8 +1,8 @@
 // ============================================================
-// BuildMyCV — Backend Node.js (versión con Groq)
+// BuildMyCV — Backend Node.js (versión con OpenRouter)
 // ============================================================
 // Instalación:
-//   npm install express cors dotenv groq-sdk
+//   npm install express cors dotenv
 //
 // Para correr:
 //   node server.js
@@ -11,7 +11,6 @@
 require('dotenv').config();
 const express = require('express');
 const cors    = require('cors');
-const Groq    = require('groq-sdk');
 
 const app  = express();
 const port = process.env.PORT || 3000;
@@ -20,11 +19,16 @@ const port = process.env.PORT || 3000;
 app.use(express.json());
 app.use(cors({ origin: '*' }));
 
-// ── Cliente de Groq ──────────────────────────────────────────
-// La API key se lee desde el archivo .env
-const groq = new Groq({
-  apiKey: process.env.GROQ_API_KEY,
-});
+// ── OpenRouter ───────────────────────────────────────────────
+const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
+const OPENROUTER_URL     = 'https://openrouter.ai/api/v1/chat/completions';
+
+// Modelo gratuito. Podés cambiarlo por otro de https://openrouter.ai/models
+// Modelos gratuitos recomendados:
+//   - 'meta-llama/llama-3.3-70b-instruct:free'  (bueno y gratis)
+//   - 'google/gemini-2.0-flash-exp:free'         (rápido)
+//   - 'qwen/qwen-2.5-72b-instruct:free'          (alternativa)
+const MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
 
 
 // ============================================================
@@ -53,7 +57,7 @@ app.post('/api/auth/login', async (req, res) => {
 
 
 // ============================================================
-// ENDPOINT 3 — Generador de CV con Groq
+// ENDPOINT 3 — Generador de CV con OpenRouter
 // ============================================================
 app.post('/api/generate-cv', async (req, res) => {
   const { name, role, industry, experience, education, skills, template } = req.body;
@@ -98,15 +102,38 @@ INSTRUCCIONES:
    (lista)
 5. Devolvé SOLO el CV en texto plano, sin explicaciones extra.`;
 
-    // Llamada a Groq
-    const completion = await groq.chat.completions.create({
-      messages: [{ role: 'user', content: prompt }],
-      model: 'llama-3.3-70b-versatile',
-      temperature: 0.7,
-      max_tokens: 2000,
+    // Llamada a OpenRouter
+    const response = await fetch(OPENROUTER_URL, {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
+        'Content-Type': 'application/json',
+        'HTTP-Referer': 'https://buildmycv.com',
+        'X-Title': 'BuildMyCV',
+      },
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.7,
+        max_tokens: 2000,
+      }),
     });
 
-    const cvText = completion.choices[0]?.message?.content || '';
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.error('OpenRouter respondió con error:', data);
+      return res.status(500).json({
+        error: data.error?.message || 'Error de OpenRouter'
+      });
+    }
+
+    const cvText = data.choices?.[0]?.message?.content || '';
+
+    if (!cvText) {
+      console.error('Respuesta vacía de OpenRouter:', data);
+      return res.status(500).json({ error: 'El modelo devolvió una respuesta vacía.' });
+    }
 
     res.json({
       success: true,
@@ -115,8 +142,8 @@ INSTRUCCIONES:
     });
 
   } catch (err) {
-    console.error('Error al generar CV con Groq:', err.message);
-    console.error('Detalles completos:', err);
+    console.error('Error al generar CV:', err.message);
+    console.error('Detalles:', err);
     res.status(500).json({ error: 'No se pudo generar el CV: ' + err.message });
   }
 });
@@ -133,5 +160,6 @@ app.get('/api/health', (req, res) => {
 // ── Iniciar servidor ─────────────────────────────────────────
 app.listen(port, () => {
   console.log(`✓ BuildMyCV backend corriendo en http://localhost:${port}`);
-  console.log(`  Groq API key: ${process.env.GROQ_API_KEY ? '✓ configurada' : '✗ FALTA en .env'}`);
+  console.log(`  OpenRouter API key: ${OPENROUTER_API_KEY ? '✓ configurada' : '✗ FALTA en .env'}`);
+  console.log(`  Modelo: ${MODEL}`);
 });
