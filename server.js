@@ -1,34 +1,28 @@
 // ============================================================
-// BuildMyCV — Backend Node.js (versión con OpenRouter)
+// BuildMyCV — Backend Node.js (Anthropic / Claude)
 // ============================================================
 // Instalación:
-//   npm install express cors dotenv
+//   npm install express cors dotenv @anthropic-ai/sdk
 //
 // Para correr:
 //   node server.js
 // ============================================================
 
 require('dotenv').config();
-const express = require('express');
-const cors    = require('cors');
+const express    = require('express');
+const cors       = require('cors');
+const Anthropic  = require('@anthropic-ai/sdk');
 
 const app  = express();
 const port = process.env.PORT || 3000;
 
-// ── Middlewares ──────────────────────────────────────────────
 app.use(express.json());
 app.use(cors({ origin: '*' }));
 
-// ── OpenRouter ───────────────────────────────────────────────
-const OPENROUTER_API_KEY = process.env.OPENROUTER_API_KEY;
-const OPENROUTER_URL     = 'https://openrouter.ai/api/v1/chat/completions';
-
-// Modelo gratuito. Podés cambiarlo por otro de https://openrouter.ai/models
-// Modelos gratuitos recomendados:
-//   - 'meta-llama/llama-3.3-70b-instruct:free'  (bueno y gratis)
-//   - 'google/gemini-2.0-flash-exp:free'         (rápido)
-//   - 'qwen/qwen-2.5-72b-instruct:free'          (alternativa)
-const MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
+// Cliente de Anthropic
+const anthropic = new Anthropic({
+  apiKey: process.env.ANTHROPIC_API_KEY,
+});
 
 
 // ============================================================
@@ -38,7 +32,6 @@ app.post('/api/auth/register', async (req, res) => {
   const { name, email, password } = req.body;
   if (!name || !email || !password) return res.status(400).json({ error: 'Faltan campos.' });
   if (password.length < 8) return res.status(400).json({ error: 'Contraseña muy corta.' });
-
   console.log('Registro recibido:', { name, email });
   res.json({ token: 'token-de-prueba-123', name });
 });
@@ -50,14 +43,13 @@ app.post('/api/auth/register', async (req, res) => {
 app.post('/api/auth/login', async (req, res) => {
   const { email, password } = req.body;
   if (!email || !password) return res.status(400).json({ error: 'Faltan campos.' });
-
   console.log('Login recibido:', { email });
   res.json({ token: 'token-de-prueba-123', name: 'Usuario' });
 });
 
 
 // ============================================================
-// ENDPOINT 3 — Generador de CV con OpenRouter
+// ENDPOINT 3 — Generador de CV con Claude
 // ============================================================
 app.post('/api/generate-cv', async (req, res) => {
   const { name, role, industry, experience, education, skills, template } = req.body;
@@ -66,8 +58,7 @@ app.post('/api/generate-cv', async (req, res) => {
     return res.status(400).json({ error: 'Faltan datos para generar el CV.' });
   }
 
-  try {
-    const prompt = `Sos un experto en recursos humanos y redacción de CVs profesionales.
+  const prompt = `Sos un experto en recursos humanos y redacción de CVs profesionales.
 
 Generá un CV completo y profesional en español para esta persona:
 
@@ -102,49 +93,39 @@ INSTRUCCIONES:
    (lista)
 5. Devolvé SOLO el CV en texto plano, sin explicaciones extra.`;
 
-    // Llamada a OpenRouter
-    const response = await fetch(OPENROUTER_URL, {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${OPENROUTER_API_KEY}`,
-        'Content-Type': 'application/json',
-        'HTTP-Referer': 'https://buildmycv.com',
-        'X-Title': 'BuildMyCV',
-      },
-      body: JSON.stringify({
-        model: MODEL,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.7,
-        max_tokens: 2000,
-      }),
+  try {
+    console.log('→ Llamando a Claude para generar CV de:', name);
+
+    const message = await anthropic.messages.create({
+      model:      'claude-haiku-4-5-20251001',
+      max_tokens: 2000,
+      messages: [
+        { role: 'user', content: prompt }
+      ],
     });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      console.error('OpenRouter respondió con error:', data);
-      return res.status(500).json({
-        error: data.error?.message || 'Error de OpenRouter'
-      });
-    }
-
-    const cvText = data.choices?.[0]?.message?.content || '';
+    const cvText = message.content[0]?.text || '';
 
     if (!cvText) {
-      console.error('Respuesta vacía de OpenRouter:', data);
+      console.error('Claude devolvió respuesta vacía:', JSON.stringify(message));
       return res.status(500).json({ error: 'El modelo devolvió una respuesta vacía.' });
     }
+
+    console.log('✓ CV generado con éxito');
+    console.log('  Tokens usados:', message.usage);
 
     res.json({
       success: true,
       cvText,
-      needsPayment: false,
+      tokensUsed: message.usage,
     });
 
   } catch (err) {
-    console.error('Error al generar CV:', err.message);
-    console.error('Detalles:', err);
-    res.status(500).json({ error: 'No se pudo generar el CV: ' + err.message });
+    console.error('✗ Error al generar CV con Claude:', err.message);
+    console.error('  Detalles:', err);
+    res.status(500).json({
+      error: 'No se pudo generar el CV: ' + err.message
+    });
   }
 });
 
@@ -157,9 +138,10 @@ app.get('/api/health', (req, res) => {
 });
 
 
-// ── Iniciar servidor ─────────────────────────────────────────
 app.listen(port, () => {
   console.log(`✓ BuildMyCV backend corriendo en http://localhost:${port}`);
-  console.log(`  OpenRouter API key: ${OPENROUTER_API_KEY ? '✓ configurada' : '✗ FALTA en .env'}`);
-  console.log(`  Modelo: ${MODEL}`);
+  console.log(`  Anthropic API key: ${process.env.ANTHROPIC_API_KEY ? '✓ configurada' : '✗ FALTA en .env'}`);
+  console.log(`  Modelo: claude-haiku-4-5-20251001`);
 });
+
+
